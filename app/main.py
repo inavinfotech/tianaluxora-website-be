@@ -23,7 +23,8 @@ from app.clients.order_client import order_client
 from app.clients.payment_client import payment_client
 from app.clients.user_portal_client import user_portal_client
 from app.clients.coupon_client import coupon_client
-from app.api import auth, products, orders, payments, admin, coupons, webhooks
+from app.services.analytics_service import analytics_service
+from app.api import auth, products, orders, payments, admin, coupons, webhooks, analytics, admin_analytics
 
 # Configure logging
 logging.basicConfig(
@@ -40,6 +41,7 @@ limiter = Limiter(key_func=get_remote_address, default_limits=[settings.RATE_LIM
 async def lifespan(app: FastAPI):
     """Application lifespan manager — manages persistent HTTP client pools."""
     logger.info("Initializing Tianaluxora Website BFF connections...")
+    analytics_service.ensure_schema()
     yield
     logger.info("Closing microservice client HTTP connections...")
     await inventory_client.close()
@@ -93,6 +95,8 @@ app.include_router(orders.router, prefix=settings.API_V1_STR)
 app.include_router(payments.router, prefix=settings.API_V1_STR)
 app.include_router(coupons.router, prefix=settings.API_V1_STR)
 app.include_router(admin.router, prefix=settings.API_V1_STR)
+app.include_router(admin_analytics.router, prefix=settings.API_V1_STR)
+app.include_router(analytics.router, prefix=settings.API_V1_STR)
 app.include_router(webhooks.router, prefix=settings.API_V1_STR)
 
 

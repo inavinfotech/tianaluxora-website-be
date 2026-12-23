@@ -5,6 +5,7 @@ import json
 from fastapi import APIRouter, Request, HTTPException, status
 from app.services.order_service import order_service
 from app.services.payment_service import payment_service
+from app.services.analytics_service import analytics_service
 from app.core.config import settings
 
 logger = logging.getLogger("tiana-bff.webhooks")
@@ -49,7 +50,7 @@ async def payment_webhook(request: Request):
             coupon_code = metadata.get("coupon_code")
 
             if order_data:
-                await order_service.verify_and_punch_order(
+                order = await order_service.verify_and_punch_order(
                     razorpay_order_id=razorpay_order_id,
                     razorpay_payment_id=razorpay_payment_id,
                     razorpay_signature=data.get("razorpay_signature", "webhook_verified"),
@@ -57,6 +58,21 @@ async def payment_webhook(request: Request):
                     reservation_ids=reservation_ids,
                     coupon_id=coupon_id,
                     coupon_code=coupon_code
+                )
+                await analytics_service.record_server_event(
+                    event_name="order_completed",
+                    user_id=order_data.get("user_id"),
+                    path="/order-success",
+                    event_id=f"order-{razorpay_order_id}",
+                    properties={
+                        "order_id": str((order or {}).get("id") or (order or {}).get("_id") or razorpay_order_id),
+                        "razorpay_order_id": razorpay_order_id,
+                        "revenue": float(order_data.get("total_amount") or 0.0),
+                        "currency": order_data.get("currency", "INR"),
+                        "coupon_code": coupon_code or order_data.get("coupon_code"),
+                        "items": order_data.get("items") or [],
+                        "via_webhook": True,
+                    },
                 )
         except Exception as e:
             logger.error(f"Error handling payment.success webhook: {e}")

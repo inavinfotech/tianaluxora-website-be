@@ -8,6 +8,7 @@ from pydantic import BaseModel, model_validator
 from typing import List, Optional, Any
 from app.services.order_service import order_service
 from app.services.payment_service import payment_service
+from app.services.analytics_service import analytics_service
 from app.middleware.auth import get_current_user
 from app.clients.base import ServiceError
 from app.clients.inventory_client import inventory_client
@@ -100,6 +101,18 @@ async def checkout(request: CheckoutRequest, user: dict = Depends(get_current_us
             metadata={"source": "tianaluxora-website"}
         )
 
+        await analytics_service.record_server_event(
+            event_name="checkout_started",
+            user_id=user.get("sub"),
+            path="/cart",
+            properties={
+                "total_amount": float(request.total_amount),
+                "currency": request.currency,
+                "item_count": sum(i.quantity for i in request.items),
+                "razorpay_order_id": payment_order.get("razorpay_order_id"),
+            },
+        )
+
         return {
             "payment": payment_order,
             "reservation_ids": reservation_ids
@@ -176,12 +189,40 @@ async def verify_payment(data: VerifyPaymentRequest, user: dict = Depends(get_cu
             except Exception as claim_err:
                 logger.error(f"Failed to claim coupon in coupon portal: {claim_err}", exc_info=True)
 
+        order_id_val = str(order.get("id") or order.get("_id") or data.razorpay_order_id)
+        await analytics_service.record_server_event(
+            event_name="order_completed",
+            user_id=user.get("sub"),
+            path="/order-success",
+            event_id=f"order-{data.razorpay_order_id}",
+            properties={
+                "order_id": order_id_val,
+                "razorpay_order_id": data.razorpay_order_id,
+                "revenue": float(order_data.get("total_amount") or 0.0),
+                "currency": order_data.get("currency", "INR"),
+                "coupon_code": data.coupon_code or order_data.get("coupon_code"),
+                "items": order_data.get("items") or [],
+            },
+        )
+
         return {"status": "success", "order": order}
 
     except ServiceError as e:
+        await analytics_service.record_server_event(
+            event_name="payment_verification_failed",
+            user_id=user.get("sub"),
+            path="/cart",
+            properties={"razorpay_order_id": data.razorpay_order_id, "reason": str(e.detail)},
+        )
         raise HTTPException(status_code=e.status_code, detail=e.detail)
     except Exception as e:
         logger.error(f"Order verification failed: {str(e)}")
+        await analytics_service.record_server_event(
+            event_name="payment_verification_failed",
+            user_id=user.get("sub"),
+            path="/cart",
+            properties={"razorpay_order_id": data.razorpay_order_id, "reason": str(e)},
+        )
         raise HTTPException(status_code=400, detail=f"Payment verification or order creation failed: {str(e)}")
 
 
